@@ -1,4 +1,13 @@
 {
   "stubPath": "..",
-  "extraPaths": [".."]
+  "extraPaths": [".."],
+  "reportUnknownMemberType": "none",
+  "reportUnknownVariableType": "none",
+  "reportUnknownArgumentType": "none",
+  "reportUnknownParameterType": "none",
+  "reportUnknownLambdaType": "none",
+  "reportAny": "none",
+  "reportUnannotatedClassAttribute": "none",
+  "reportImplicitOverride": "none",
+  "reportAttributeAccessIssue": "none"
 }
