@@ -35,14 +35,12 @@ class Plugin(PluginInstance, RankedQueryHandler):
             "Authorization": "",
         }
 
-        self._internal_url = (
-            self.readConfig("internal_url", str) or "http://musicassistant.local:8123"
-        )
+        self._internal_url = self.readConfig("internal_url", str) or "http://musicassistant.local:8123"
         self._public_url = self.readConfig("public_url", str) or ""
         self._api_key = self.readConfig("api_key", str) or ""
         self._search_limit = self.readConfig("search_limit", int) or 25
-        self._selected_player = self.readConfig("selected_player", str) or ""
-
+        self._selected_players = self.readConfig("selected_player", str) or ""
+        self._search_items = self.readConfig("selected_player", str) or "track,album,podcast"
         self._headers["Authorization"] = f"Bearer {self._api_key}"
         self.active_url = self._internal_url or self._public_url
 
@@ -95,12 +93,21 @@ class Plugin(PluginInstance, RankedQueryHandler):
         self.writeConfig("search_limit", value)
 
     @property
-    def selected_player(self):
-        return self._selected_player
+    def selected_players(self):
+        return self._selected_players
 
-    @selected_player.setter
-    def selected_player(self, value: str):
-        self._selected_player = value
+    @selected_players.setter
+    def selected_players(self, value: str):
+        self._selected_players = value
+        self.writeConfig("selected_player", value)
+
+    @property
+    def search_items(self):
+        return self._search_items
+
+    @search_items.setter
+    def seach_items(self, value: str):
+        self._selected_players = value
         self.writeConfig("selected_player", value)
 
     @override
@@ -111,17 +118,13 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 "type": "lineedit",
                 "label": "Internal URL",
                 "property": "internal_url",
-                "widget_properties": {
-                    "placeholderText": "e.g., http://musicassistant.local:8123"
-                },
+                "widget_properties": {"placeholderText": "e.g., http://musicassistant.local:8123"},
             },
             {
                 "type": "lineedit",
                 "label": "Public URL",
                 "property": "public_url",
-                "widget_properties": {
-                    "placeholderText": "e.g., https://your-domain.duckdns.org"
-                },
+                "widget_properties": {"placeholderText": "e.g., https://your-domain.duckdns.org"},
             },
             {
                 "type": "lineedit",
@@ -130,22 +133,27 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 "widget_properties": {"echoMode": "Password"},
             },
             {
+                "type": "lineedit",
+                "label": "Selected Players",
+                "property": "selected_players",
+            },
+            {
+                "type": "lineedit",
+                "label": "Search Items",
+                "property": "search_items",
+            },
+            {
                 "type": "spinbox",
                 "property": "search_limit",
                 "label": "Search Results Limit",
             },
-            {
-                "type": "lineedit",
-                "label": "Selected Player",
-                "property": "selected_player",
-            },
         ]
 
-    def _request(self, command: str):
+    def _request(self, command: dict):
         endpoint = self.active_url.strip().rstrip("/") + "/api"
         response = requests.post(
             endpoint,
-            json={"command": command},
+            json=command,
             headers=self._headers,
             timeout=10,
         )
@@ -153,34 +161,84 @@ class Plugin(PluginInstance, RankedQueryHandler):
             data = response.json()
             return data
         else:
-            warning(f"Got response {response.status_code} querying {endpoint}")
+            warning(f"Got response {response.status_code} querying {endpoint}: {response.text}")
             return []
 
-    def _fetch_available_players(self, api_key: str) -> list[dict]:
-        """Query a Music Assistant API and return the list of available players."""
-        pass
+    def _create_search_item(self, entry: dict, category: str):
+        name = entry.get("name", "")
+        return StandardItem(
+            id=entry.get("uri") or f"{entry.get('item_id', name)}",
+            text=name,
+            subtext=self._search_subtext(entry, category),
+            icon_factory=lambda category=category: self.makeSearchIcon(category),
+            actions=[],
+        )
 
-    def _search(self, query: str):
-        pass
+    @staticmethod
+    def makeSearchIcon(category: str):
+        return Icon.image(Path(__file__).parent / f"icons/{category}.svg")
+
+    @staticmethod
+    def _search_subtext(entry: dict, category: str) -> str:
+        """Build the subtext for a search result item."""
+        match category:
+            case "podcast":
+                return entry.get("publisher") or ""
+            case "track":
+                artists = ", ".join(artist.get("name", "") for artist in entry.get("artists", []))
+                album = (entry.get("album") or {}).get("name", "")
+                return " - ".join(part for part in (artists, album) if part)
+            case _:
+                # Just return what it is
+                return category.title()
 
     def defaultItems(self) -> list[StandardItem]:
         return []
 
-    def playerItems(self, query) -> list[StandardItem]:
+    def playerItems(self, query: str) -> list[StandardItem]:
+        """Generate a list of itemized list players on the current system.
+
+        Args:
+            query (str): Current query string.
+
+        Returns:
+            list[StandardItem]: List of itemized players
+
+        """
         players = [
             StandardItem(
                 id=str(player["player_id"]),
                 text=player["name"],
                 icon_factory=Plugin.makeIcon,
-                actions=[],
+                actions=[
+                    Action(
+                        "refresh",
+                        "Refresh Paperless index",
+                        lambda player=player: self._selected_players.append(player["uri"]),
+                    )
+                ],
             )
-            for player in self._request(command="players/all")
+            for player in self._request(command={"command": "players/all"})
             if query in player["name"]
         ]
         return players
 
-    def searchItems(self) -> list[StandardItem]:
-        return []
+    def searchItems(self, query: str) -> list[StandardItem]:
+        """Search Music Assistant for items matching the given query."""
+        command = {
+            "command": "music/search",
+            "args": {
+                "search_query": str(query),
+                "limit": self._search_limit,
+                "media_types": self._search_items.split(","),
+            },
+        }
+        results = self._request(command=command)
+        items = []
+        for category in self._search_items.split(","):
+            if cat_list := results.get(category + "s"):
+                items += [self._create_search_item(item, category) for item in cat_list]
+        return items
 
     def items(self, ctx):
         if query := ctx.query.strip():
@@ -188,7 +246,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 yield self.playerItems(query[7:])
                 return
             elif len(query) >= 3:
-                yield self.searchItems()
+                yield self.searchItems(query)
                 return
         else:
             # Wait timeout before expensive query
