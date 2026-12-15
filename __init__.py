@@ -5,7 +5,7 @@ Synopsis: <trigger> <entity filter>
 
 from pathlib import Path
 from time import sleep
-from typing import override
+from typing import Any, override
 
 import requests
 from albert import *
@@ -35,12 +35,13 @@ class Plugin(PluginInstance, RankedQueryHandler):
             "Authorization": "",
         }
 
-        self._internal_url = self.readConfig("internal_url", str) or "http://musicassistant.local:8123"
-        self._public_url = self.readConfig("public_url", str) or ""
-        self._api_key = self.readConfig("api_key", str) or ""
-        self._search_limit = self.readConfig("search_limit", int) or 25
-        self._selected_players = self.readConfig("selected_player", str) or ""
-        self._search_items = self.readConfig("selected_player", str) or "track,album,podcast"
+        self._internal_url: str = self.readConfig("internal_url", str) or "http://musicassistant.local:8123"
+        self._public_url: str = self.readConfig("public_url", str) or ""
+        self._api_key: str = self.readConfig("api_key", str) or ""
+        self._search_limit: int = self.readConfig("search_limit", int) or 25
+        self._selected_players: str = self.readConfig("selected_player", str) or ""
+        self._search_items: str = self.readConfig("selected_player", str) or "track,album,podcast"
+
         self._headers["Authorization"] = f"Bearer {self._api_key}"
         self.active_url = self._internal_url or self._public_url
 
@@ -170,12 +171,12 @@ class Plugin(PluginInstance, RankedQueryHandler):
             id=entry.get("uri") or f"{entry.get('item_id', name)}",
             text=name,
             subtext=self._search_subtext(entry, category),
-            icon_factory=lambda category=category: self.makeSearchIcon(category),
+            icon_factory=lambda category=category: self.makeEntityIcon(category),
             actions=[],
         )
 
     @staticmethod
-    def makeSearchIcon(category: str):
+    def makeEntityIcon(category: str):
         return Icon.image(Path(__file__).parent / f"icons/{category}.svg")
 
     @staticmethod
@@ -209,19 +210,46 @@ class Plugin(PluginInstance, RankedQueryHandler):
             StandardItem(
                 id=str(player["player_id"]),
                 text=player["name"],
-                icon_factory=Plugin.makeIcon,
-                actions=[
-                    Action(
-                        "refresh",
-                        "Refresh Paperless index",
-                        lambda player=player: self._selected_players.append(player["uri"]),
-                    )
-                ],
+                subtext=self.__player_subtext(player),
+                icon_factory=lambda player=player: self.makePlayerIcon(player),
+                actions=[Action("toggle", "Toggle active player", lambda player=player: self.__toggle_active_player(player))],
             )
             for player in self._request(command={"command": "players/all"})
             if query in player["name"]
         ]
         return players
+
+    def __player_subtext(self, player: dict[Any, Any]):
+        return "{} - {}, Volume: {}".format(
+            player.get("provider", "").title(),
+            player.get("playback_state", "").title(),
+            player.get("volume_level"),
+        )
+
+    def __toggle_active_player(self, player: dict[Any, Any]):
+        player_id: str = player["player_id"]
+        if self.__player_active(player_id):
+            self._selected_players = ",".join([item for item in self._selected_players.split(",") if player_id != item])
+        else:
+            active_players = self._selected_players.split(",")
+            # Check if players can be grouped
+            if all(active in player["can_group_with"] for active in active_players):
+                self._selected_players = self._selected_players + "," + player_id
+            else:
+                # Otherwise blat existing group
+                self._selected_players = player["player_id"]
+
+    def __player_active(self, player_id: str):
+        return player_id in self._selected_players
+
+    def makePlayerIcon(self, player: dict[Any, Any]):
+        status = ["player"]
+        if player.get("playback_state") != "idle":
+            status.append("play")
+        if self.__player_active(player["player_id"]):
+            status.append("active")
+        icon = Path(__file__).parent / "icons/{}.svg".format("-".join(status))
+        return Icon.image(icon)
 
     def searchItems(self, query: str) -> list[StandardItem]:
         """Search Music Assistant for items matching the given query."""
