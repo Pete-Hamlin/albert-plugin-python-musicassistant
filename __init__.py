@@ -39,8 +39,8 @@ class Plugin(PluginInstance, RankedQueryHandler):
         self._public_url: str = self.readConfig("public_url", str) or ""
         self._api_key: str = self.readConfig("api_key", str) or ""
         self._search_limit: int = self.readConfig("search_limit", int) or 25
-        self._selected_players: str = self.readConfig("selected_player", str) or ""
-        self._search_items: str = self.readConfig("selected_player", str) or "track,album,podcast"
+        self._selected_players: str = self.readConfig("selected_players", str) or ""
+        self._search_items: str = self.readConfig("search_items", str) or "track,album,podcast"
 
         self._headers["Authorization"] = f"Bearer {self._api_key}"
         self.active_url = self._internal_url or self._public_url
@@ -89,7 +89,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
         return self._search_limit
 
     @search_limit.setter
-    def search_limit(self, value: str):
+    def search_limit(self, value: int):
         self._search_limit = value
         self.writeConfig("search_limit", value)
 
@@ -100,7 +100,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
     @selected_players.setter
     def selected_players(self, value: str):
         self._selected_players = value
-        self.writeConfig("selected_player", value)
+        self.writeConfig("selected_players", value)
 
     @property
     def search_items(self):
@@ -172,7 +172,12 @@ class Plugin(PluginInstance, RankedQueryHandler):
             text=name,
             subtext=self._search_subtext(entry, category),
             icon_factory=lambda category=category: self.makeEntityIcon(category),
-            actions=[],
+            actions=[
+                Action("play", "Play now", lambda entry=entry: self.play_media(entry.get("uri"))),
+                Action("enqueue", "Queue item", lambda entry=entry: self.play_media(entry.get("uri"), option="add")),
+                Action("next", "Play next", lambda entry=entry: self.play_media(entry.get("uri"), option="next")),
+                Action("mix", "Endless mix", lambda entry=entry: self.radio_mix(entry.get("uri"))),
+            ],
         )
 
     @staticmethod
@@ -267,6 +272,42 @@ class Plugin(PluginInstance, RankedQueryHandler):
             if cat_list := results.get(category + "s"):
                 items += [self._create_search_item(item, category) for item in cat_list]
         return items
+
+    def play_media(self, media: str | list[str], option: str = "play"):
+        command = {
+            "command": "player_queues/play_media",
+            "args": {
+                "queue_id": self.__get_queue_id(),  # player/queue id
+                "media": media,  # media URI, e.g. "library://track/123" or "spotify://track/..."
+                "option": option,
+            },
+        }
+        self._request(command)
+
+    def radio_mix(self, media: str | list[str]):
+        command = {
+            "command": "player_queues/play_media",
+            "args": {
+                "queue_id": self.__get_queue_id(),  # player/queue id
+                "media": media,  # media URI, e.g. "library://track/123" or "spotify://track/..."
+                "option": "play",
+                "radio_mode": True,
+            },
+        }
+        self._request(command)
+
+    def __get_queue_id(self) -> str:
+        [parent, *children] = self._selected_players.split(",")
+        if children:
+            command = {
+                "command": "players/cmd/group_many",
+                "args": {
+                    "target_player": parent,
+                    "child_player_ids": children,
+                },
+            }
+            self._request(command)
+        return parent
 
     def items(self, ctx):
         if query := ctx.query.strip():
