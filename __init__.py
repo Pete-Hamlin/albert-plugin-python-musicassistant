@@ -243,15 +243,15 @@ class Plugin(PluginInstance, RankedQueryHandler):
     def __toggle_active_player(self, player: dict[Any, Any]):
         player_id: str = player["player_id"]
         if self.__player_active(player_id):
-            self._selected_players = ",".join([item for item in self._selected_players.split(",") if player_id != item])
+            self.selected_players = ",".join([item for item in self._selected_players.split(",") if player_id != item])
         else:
             active_players = self._selected_players.split(",")
             # Check if players can be grouped
             if all(active in player["can_group_with"] for active in active_players):
-                self._selected_players = self._selected_players + "," + player_id
+                self.selected_players = self._selected_players + "," + player_id
             else:
                 # Otherwise blat existing group
-                self._selected_players = player["player_id"]
+                self.selected_players = player["player_id"]
 
     def __player_active(self, player_id: str):
         return player_id in self._selected_players
