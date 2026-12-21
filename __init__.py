@@ -46,6 +46,10 @@ class Plugin(PluginInstance, RankedQueryHandler):
         self._headers["Authorization"] = f"Bearer {self._api_key}"
         self.active_url = self._internal_url or self._public_url
 
+    ################################################################################
+    ## CONFIG
+    ################################################################################
+
     @staticmethod
     def makeIcon():
         return Icon.image(Path(__file__).parent / "musicassistant.png")
@@ -151,6 +155,10 @@ class Plugin(PluginInstance, RankedQueryHandler):
             },
         ]
 
+    ################################################################################
+    ## REQUESTS
+    ################################################################################
+
     def _request(self, command: dict):
         endpoint = self.active_url.strip().rstrip("/") + "/api"
         response = requests.post(
@@ -174,10 +182,10 @@ class Plugin(PluginInstance, RankedQueryHandler):
             subtext=self._search_subtext(entry, category),
             icon_factory=lambda category=category: self.makeEntityIcon(category),
             actions=[
+                Action("mix", "Endless mix", lambda entry=entry: self.radio_mix(entry.get("uri"))),
                 Action("play", "Play now", lambda entry=entry: self.play_media(entry.get("uri"))),
                 Action("enqueue", "Queue item", lambda entry=entry: self.play_media(entry.get("uri"), option="add")),
                 Action("next", "Play next", lambda entry=entry: self.play_media(entry.get("uri"), option="next")),
-                Action("mix", "Endless mix", lambda entry=entry: self.radio_mix(entry.get("uri"))),
             ],
         )
 
