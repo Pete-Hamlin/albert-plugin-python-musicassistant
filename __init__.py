@@ -113,8 +113,8 @@ class Plugin(PluginInstance, RankedQueryHandler):
 
     @search_items.setter
     def seach_items(self, value: str):
-        self._selected_players = value
-        self.writeConfig("selected_player", value)
+        self._search_items = value
+        self.writeConfig("search_items", value)
 
     @override
     def configWidget(self):
