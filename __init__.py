@@ -199,7 +199,26 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 return category.title()
 
     def defaultItems(self) -> list[StandardItem]:
-        return []
+        return [
+            StandardItem(
+                id="pause",
+                text="Play/Pause",
+                icon_factory=lambda category="media-play-pause": self.makeEntityIcon(category),
+                actions=[Action("pause", "Play/Pause item ", lambda command="player_queues/play_pause": self.__media_command(command))],
+            ),
+            StandardItem(
+                id="next",
+                text="Next",
+                icon_factory=lambda category="media-next": self.makeEntityIcon(category),
+                actions=[Action("next", "Next item ", lambda command="player_queues/next": self.__media_command(command))],
+            ),
+            StandardItem(
+                id="pre",
+                text="Previous",
+                icon_factory=lambda category="media-previous": self.makeEntityIcon(category),
+                actions=[Action("prev", "Previous item ", lambda command="player_queues/previous": self.__media_command(command))],
+            ),
+        ]
 
     def playerItems(self, query: str) -> list[StandardItem]:
         """Generate a list of itemized list players on the current system.
@@ -309,6 +328,11 @@ class Plugin(PluginInstance, RankedQueryHandler):
             self._request(command)
         return parent
 
+    def __media_command(self, ma_command):
+        queue_id = self._selected_players.split(",")[0]
+        command = {"command": ma_command, "args": {"queue_id": queue_id}}
+        self._request(command)
+
     def items(self, ctx):
         if query := ctx.query.strip():
             if query.startswith("players"):
@@ -319,5 +343,4 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 return
         else:
             # Wait timeout before expensive query
-            sleep(0.5)
             yield self.defaultItems()
