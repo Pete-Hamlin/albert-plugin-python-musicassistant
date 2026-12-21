@@ -198,26 +198,16 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 # Just return what it is
                 return category.title()
 
-    def defaultItems(self) -> list[StandardItem]:
+    def defaultItems(self, query: str = "") -> list[StandardItem]:
         return [
             StandardItem(
-                id="pause",
-                text="Play/Pause",
-                icon_factory=lambda category="media-play-pause": self.makeEntityIcon(category),
-                actions=[Action("pause", "Play/Pause item ", lambda command="player_queues/play_pause": self.__media_command(command))],
-            ),
-            StandardItem(
-                id="next",
-                text="Next",
-                icon_factory=lambda category="media-next": self.makeEntityIcon(category),
-                actions=[Action("next", "Next item ", lambda command="player_queues/next": self.__media_command(command))],
-            ),
-            StandardItem(
-                id="pre",
-                text="Previous",
-                icon_factory=lambda category="media-previous": self.makeEntityIcon(category),
-                actions=[Action("prev", "Previous item ", lambda command="player_queues/previous": self.__media_command(command))],
-            ),
+                id=item,
+                text=item.replace("_", "/").title(),
+                icon_factory=lambda category=f"media-{item}": self.makeEntityIcon(category),
+                actions=[Action("next", "Run Action", lambda command=f"player_queues/{item}": self.__media_command(command))],
+            )
+            for item in ["play_pause", "next", "previous"]
+            if query in item
         ]
 
     def playerItems(self, query: str) -> list[StandardItem]:
@@ -286,7 +276,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
             },
         }
         results = self._request(command=command)
-        items = []
+        items = [item for item in self.defaultItems(query)]
         for category in self._search_items.split(","):
             if cat_list := results.get(category + "s"):
                 items += [self._create_search_item(item, category) for item in cat_list]
