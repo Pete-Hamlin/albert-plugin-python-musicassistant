@@ -1,20 +1,21 @@
 - [x] Speakers search 
 - [x] Media search 
-- [ ] Now playing (default items) 
-- [ ] Icons
-    - [ ] Search Items
-    - [ ] Speakers
-    - [ ] Now playing
 - [ ] Actions 
     - [ ] Speakers
         - [ ] Toggle active
-        - [ ] Volume +/-10
+        - [ ] Volume +/-5
         - [ ] Mute
     - [ ] Search items
         - [ ] Play Now 
         - [ ] Play Next 
         - [ ] Enqueue
+        - [ ] Instant mix
     - [ ] Now Playing 
         - [ ] Play/Pause
         - [ ] Skip
+- [ ] Icons
+    - [ ] Search Items
+    - [ ] Speakers
+    - [ ] Now playing
 - [ ] Streams?
+- [ ] Now playing (default items) 
