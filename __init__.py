@@ -6,6 +6,7 @@ Synopsis: <trigger> <entity filter>
 from pathlib import Path
 from time import sleep
 from typing import Any, override
+from urllib.parse import urlparse
 
 import requests
 from albert import *
@@ -204,7 +205,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 id=item,
                 text=item.replace("_", "/").title(),
                 icon_factory=lambda category=f"media-{item}": self.makeEntityIcon(category),
-                actions=[Action("next", "Run Action", lambda command=f"player_queues/{item}": self.__media_command(command))],
+                actions=[Action(item, "Run Action", lambda command=f"player_queues/{item}": self.__media_command(command))],
             )
             for item in ["play_pause", "next", "previous"]
             if query in item
@@ -318,8 +319,8 @@ class Plugin(PluginInstance, RankedQueryHandler):
             self._request(command)
         return parent
 
-    def __media_command(self, ma_command):
-        queue_id = self._selected_players.split(",")[0]
+    def __media_command(self, ma_command, player_id: str | None = None):
+        queue_id = player_id or self._selected_players.split(",")[0]
         command = {"command": ma_command, "args": {"queue_id": queue_id}}
         self._request(command)
 
@@ -331,6 +332,76 @@ class Plugin(PluginInstance, RankedQueryHandler):
             elif len(query) >= 3:
                 yield self.searchItems(query)
                 return
+            yield self.defaultItems(query)
+            return
         else:
             # Wait timeout before expensive query
-            yield self.defaultItems()
+            sleep(0.2)
+            yield self.nowPlaying()
+
+    def _resolve_ma_image(self, image_url: str | None) -> Path | None:
+        if not image_url:
+            return None
+        url = image_url if image_url.startswith("http") else f"{self.active_url}{image_url}"
+        name = Path(urlparse(url).path).name or "now_playing"
+        cache_dir = Path(self.cacheLocation())
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = cache_dir / name
+        if not cache_path.exists():
+            r = requests.get(url, headers=self._headers, timeout=10)
+            if not r.ok:
+                return None
+            cache_path.write_bytes(r.content)
+        return cache_path
+
+    def nowPlaying(self) -> list[StandardItem]:
+        players = self._request({"command": "players/all"}) or []
+        selected = {p for p in self._selected_players.split(",") if p}
+
+        candidates = [p for p in players if p.get("player_id") in selected] or players
+        candidates = [p for p in candidates if p.get("state") in ("playing", "paused") and p.get("current_media")]
+
+        items = []
+        for player in candidates:
+            player_id = player.get("player_id")
+            media = player.get("current_media") or {}
+            title = media.get("title") or media.get("name")
+            artist = media.get("artist")
+            # if not title or title in playing:
+            if not title:
+                continue
+            text = f"{title} - {artist}" if artist else title
+
+            speaker = player.get("display_name") or player.get("name")
+            volume = player.get("volume_level")
+            subtext = f"{player.get('provider')} - {speaker} - Volume: {volume}" if volume else f"{player.get('provider')} - {speaker}"
+
+            # Unholy icon fudging
+            icon_path = self._resolve_ma_image(media.get("image_url") or media.get("image"))
+            icon_factory = (lambda p=icon_path: Icon.image(str(p))) if icon_path else self.makeEntityIcon("player-play")
+            items.append(
+                StandardItem(
+                    id=f"now_playing_{player['player_id']}",
+                    text=text,
+                    subtext=subtext,
+                    icon_factory=icon_factory,
+                    actions=[
+                        Action(
+                            "play_pause",
+                            "Play/Pause",
+                            lambda command="player_queues/play_pause", player_id=player_id: self.__media_command(command, player_id),
+                        ),
+                        Action(
+                            "next",
+                            "Next item",
+                            lambda command="player_queues/next", player_id=player_id: self.__media_command(command, player_id),
+                        ),
+                        Action(
+                            "previous",
+                            "Previous item",
+                            lambda command="player_queues/previous", player_id=player_id: self.__media_command(command, player_id),
+                        ),
+                    ],
+                )
+            )
+        return items
