@@ -2,20 +2,21 @@
 - [x] Media search 
 - [ ] Actions 
     - [ ] Speakers
-        - [ ] Toggle active
+        - [x] Toggle active
         - [ ] Volume +/-5
         - [ ] Mute
-    - [ ] Search items
-        - [ ] Play Now 
-        - [ ] Play Next 
-        - [ ] Enqueue
-        - [ ] Instant mix
-    - [ ] Now Playing 
-        - [ ] Play/Pause
-        - [ ] Skip
-- [ ] Icons
-    - [ ] Search Items
-    - [ ] Speakers
-    - [ ] Now playing
+    - [x] Search items
+        - [x] Play Now 
+        - [x] Play Next 
+        - [x] Enqueue
+        - [x] Instant mix
+- [x] Icons
+    - [x] Search Items
+    - [x] Speakers
+    - [x] Now playing
+- [x] Now playing (default items) 
+    - [x] Now Playing 
+        - [x] Play/Pause
+        - [x] Skip
+- Party Mode? 
 - [ ] Streams?
-- [ ] Now playing (default items) 
