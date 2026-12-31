@@ -5,7 +5,7 @@ Synopsis: <trigger> <entity filter>
 
 from pathlib import Path
 from time import sleep
-from typing import Any, override
+from typing import Any, Generator, override
 from urllib.parse import urlparse
 
 import requests
@@ -41,7 +41,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
         self._api_key: str = self.readConfig("api_key", str) or ""
         self._search_limit: int = self.readConfig("search_limit", int) or 25
         self._selected_players: str = self.readConfig("selected_players", str) or ""
-        self._search_items: str = self.readConfig("search_items", str) or "track,album,podcast"
+        self._search_items: str = self.readConfig("search_items", str) or "track,album,podcast_episode"
 
         self._headers["Authorization"] = f"Bearer {self._api_key}"
         self.active_url = self._internal_url or self._public_url
@@ -161,6 +161,7 @@ class Plugin(PluginInstance, RankedQueryHandler):
 
     def _request(self, command: dict):
         endpoint = self.active_url.strip().rstrip("/") + "/api"
+        debug(f"Querying: {endpoint}")
         response = requests.post(
             endpoint,
             json=command,
@@ -174,50 +175,9 @@ class Plugin(PluginInstance, RankedQueryHandler):
             warning(f"Got response {response.status_code} querying {endpoint}: {response.text}")
             return []
 
-    def _create_search_item(self, entry: dict, category: str):
-        name = entry.get("name", "")
-        return StandardItem(
-            id=entry.get("uri") or f"{entry.get('item_id', name)}",
-            text=name,
-            subtext=self._search_subtext(entry, category),
-            icon_factory=lambda category=category: self.makeEntityIcon(category),
-            actions=[
-                Action("mix", "Endless mix", lambda entry=entry: self.radio_mix(entry.get("uri"))),
-                Action("play", "Play now", lambda entry=entry: self.play_media(entry.get("uri"))),
-                Action("enqueue", "Queue item", lambda entry=entry: self.play_media(entry.get("uri"), option="add")),
-                Action("next", "Play next", lambda entry=entry: self.play_media(entry.get("uri"), option="next")),
-            ],
-        )
-
-    @staticmethod
-    def makeEntityIcon(category: str):
-        return Icon.image(Path(__file__).parent / f"icons/{category}.svg")
-
-    @staticmethod
-    def _search_subtext(entry: dict, category: str) -> str:
-        """Build the subtext for a search result item."""
-        match category:
-            case "podcast":
-                return entry.get("publisher") or ""
-            case "track":
-                artists = ", ".join(artist.get("name", "") for artist in entry.get("artists", []))
-                album = (entry.get("album") or {}).get("name", "")
-                return " - ".join(part for part in (artists, album) if part)
-            case _:
-                # Just return what it is
-                return category.title()
-
-    def defaultItems(self, query: str = "") -> list[StandardItem]:
-        return [
-            StandardItem(
-                id=item,
-                text=item.replace("_", "/").title(),
-                icon_factory=lambda category=f"media-{item}": self.makeEntityIcon(category),
-                actions=[Action(item, "Run Action", lambda command=f"player_queues/{item}": self.__media_command(command))],
-            )
-            for item in ["play_pause", "next", "previous"]
-            if query in item
-        ]
+    ################################################################################
+    ## PLAYERS
+    ################################################################################
 
     def playerItems(self, query: str) -> list[StandardItem]:
         """Generate a list of itemized list players on the current system.
@@ -274,78 +234,128 @@ class Plugin(PluginInstance, RankedQueryHandler):
         icon = Path(__file__).parent / "icons/{}.svg".format("-".join(status))
         return Icon.image(icon)
 
-    def searchItems(self, query: str) -> list[StandardItem]:
+    ################################################################################
+    ## SEARCH
+    ################################################################################
+
+    def searchItems(self, query: str, ctx) -> Generator[list[StandardItem]]:
         """Search Music Assistant for items matching the given query."""
+        categories = self._search_items.split(",")
         command = {
             "command": "music/search",
             "args": {
                 "search_query": str(query),
                 "limit": self._search_limit,
-                "media_types": self._search_items.split(","),
+                "media_types": categories,
             },
         }
         results = self._request(command=command)
         items = [item for item in self.defaultItems(query)]
-        for category in self._search_items.split(","):
+        if not ctx.isValid:
+            return
+        for category in categories:
             if cat_list := results.get(category + "s"):
-                items += [self._create_search_item(item, category) for item in cat_list]
-        return items
+                items += [self.__create_search_item(item, category) for item in cat_list]
+        yield items
 
-    def play_media(self, media: str | list[str], option: str = "play"):
+        # Podcasts
+        if "podcast_episode" in categories:
+            for podcast in self._get_podcasts():
+                # Stop wasting requests on aborted query
+                if not ctx.isValid:
+                    return
+                if results := self.__search_pocast_episodes(podcast, query):
+                    yield results
+        return
+
+    @staticmethod
+    def __search_subtext(entry: dict, category: str) -> str:
+        """Build the subtext for a search result item."""
+        match category:
+            case "podcast":
+                return entry.get("publisher") or ""
+            case "track":
+                artists = ", ".join(artist.get("name", "") for artist in entry.get("artists", []))
+                album = (entry.get("album") or {}).get("name", "")
+                return " - ".join(part for part in (artists, album) if part)
+            case _:
+                # Just return what it is
+                return category.title()
+
+    def __create_search_item(self, entry: dict[str, str], category: str):
+        name = entry.get("name", "")
+        return StandardItem(
+            id=entry.get("uri") or f"{entry.get('item_id', name)}",
+            text=name,
+            subtext=self.__search_subtext(entry, category),
+            icon_factory=lambda category=category: self.makeEntityIcon(category),
+            actions=[
+                Action("mix", "Endless mix", lambda entry=entry: self.__radio_mix(entry.get("uri"))),
+                Action("play", "Play now", lambda entry=entry: self.__play_media(entry.get("uri"))),
+                Action("enqueue", "Queue item", lambda entry=entry: self.__play_media(entry.get("uri"), option="add")),
+                Action("next", "Play next", lambda entry=entry: self.__play_media(entry.get("uri"), option="next")),
+            ],
+        )
+
+    def __play_media(self, media: str | list[str], option: str = "play"):
         command = {
             "command": "player_queues/play_media",
             "args": {
-                "queue_id": self.__get_queue_id(),  # player/queue id
-                "media": media,  # media URI, e.g. "library://track/123" or "spotify://track/..."
+                "queue_id": self.__get_queue_id(),
+                "media": media,
                 "option": option,
             },
         }
         self._request(command)
 
-    def radio_mix(self, media: str | list[str]):
+    def __radio_mix(self, media: str | list[str]):
         command = {
             "command": "player_queues/play_media",
             "args": {
-                "queue_id": self.__get_queue_id(),  # player/queue id
-                "media": media,  # media URI, e.g. "library://track/123" or "spotify://track/..."
+                "queue_id": self.__get_queue_id(),
+                "media": media,
                 "option": "play",
                 "radio_mode": True,
             },
         }
         self._request(command)
 
-    def __get_queue_id(self) -> str:
-        [parent, *children] = self._selected_players.split(",")
-        if children:
-            command = {
-                "command": "players/cmd/group_many",
-                "args": {
-                    "target_player": parent,
-                    "child_player_ids": children,
-                },
-            }
-            self._request(command)
-        return parent
+    @staticmethod
+    def makeEntityIcon(category: str):
+        return Icon.image(Path(__file__).parent / f"icons/{category}.svg")
 
-    def __media_command(self, ma_command, player_id: str | None = None):
-        queue_id = player_id or self._selected_players.split(",")[0]
-        command = {"command": ma_command, "args": {"queue_id": queue_id}}
-        self._request(command)
+    ################################################################################
+    ## PODCASTS
+    ################################################################################
 
-    def items(self, ctx):
-        if query := ctx.query.strip():
-            if query.startswith("players"):
-                yield self.playerItems(query[7:])
-                return
-            elif len(query) >= 3:
-                yield self.searchItems(query)
-                return
-            yield self.defaultItems(query)
-            return
-        else:
-            # Wait timeout before expensive query
-            sleep(0.2)
-            yield self.nowPlaying()
+    def _get_podcasts(self) -> list[dict[str, str]]:
+        command = {
+            "command": "music/podcasts/library_items",
+            "args": {
+                "limit": self._search_limit,
+                "summary": False,
+            },
+        }
+        return self._request(command)
+
+    def __search_pocast_episodes(self, podcast: dict[str, str], query: str):
+        # __PRINT_LOC_START
+        print("┆__search_pocast_episodes┆ ┊1┊")  # __PRINT_LOC_END
+        command = {
+            "command": "music/podcasts/podcast_episodes",
+            "args": {
+                "item_id": podcast["item_id"],
+                "provider_instance_id_or_domain": podcast["provider"],
+                "search": str(query),
+                "limit": self._search_limit,
+            },
+        }
+        results = self._request(command)
+        return [self.__create_search_item(item, "podcast_episode") for item in results]
+
+    ################################################################################
+    ## NOW PLAYING
+    ################################################################################
 
     def _resolve_ma_image(self, image_url: str | None) -> Path | None:
         if not image_url:
@@ -413,3 +423,52 @@ class Plugin(PluginInstance, RankedQueryHandler):
                 )
             )
         return items
+
+    def __get_queue_id(self) -> str:
+        [parent, *children] = self._selected_players.split(",")
+        if children:
+            command = {
+                "command": "players/cmd/group_many",
+                "args": {
+                    "target_player": parent,
+                    "child_player_ids": children,
+                },
+            }
+            self._request(command)
+        return parent
+
+    def __media_command(self, ma_command, player_id: str | None = None):
+        queue_id = player_id or self._selected_players.split(",")[0]
+        command = {"command": ma_command, "args": {"queue_id": queue_id}}
+        self._request(command)
+
+    ################################################################################
+    ## ITEMS
+    ################################################################################
+
+    def defaultItems(self, query: str = "") -> list[StandardItem]:
+        return [
+            StandardItem(
+                id=item,
+                text=item.replace("_", "/").title(),
+                icon_factory=lambda category=f"media-{item}": self.makeEntityIcon(category),
+                actions=[Action(item, "Run Action", lambda command=f"player_queues/{item}": self.__media_command(command))],
+            )
+            for item in ["play_pause", "next", "previous"]
+            if query in item
+        ]
+
+    def items(self, ctx):
+        if query := ctx.query.strip():
+            if query.startswith("players"):
+                yield self.playerItems(query[7:])
+                return
+            elif len(query) >= 3:
+                yield from self.searchItems(query, ctx)
+                return
+            yield self.defaultItems(query)
+            return
+        else:
+            # Wait timeout before expensive query
+            sleep(0.2)
+            yield self.nowPlaying()
